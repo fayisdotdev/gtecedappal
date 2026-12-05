@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build:local": "vite build",
-    "build": "npm run build:local && gh-pages --dist dist --branch gh-pages",
+    "build": "npm run build:local",
+    "predeploy": "npm run build",
+    "deploy": "gh-pages --dist dist --branch gh-pages",
     "preview": "vite preview"
   },
   "dependencies": {

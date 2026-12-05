@@ -1142,7 +1142,7 @@ h1 {
 .login-page {
   min-height: 100vh;
   display: grid;
-  place-items: center;
+  place-items: safe center;
   padding: 24px 16px;
 }
 
@@ -1197,6 +1197,13 @@ h1 {
   color: #46566c;
   font-size: 12px;
   font-weight: 700;
+}
+
+.login-form .optional-label {
+  margin-left: 5px;
+  color: #8995a4;
+  font-size: 11px;
+  font-weight: 550;
 }
 
 .login-form input {
@@ -1260,6 +1267,135 @@ h1 {
   line-height: 1.6;
 }
 
+.login-mode-toggle {
+  padding: 0;
+  color: #315fd5;
+  background: transparent;
+  border: 0;
+  cursor: pointer;
+  font: inherit;
+  font-weight: 750;
+}
+
+.login-mode-toggle:hover {
+  color: #274fb9;
+  text-decoration: underline;
+}
+
+.auth-success-message {
+  margin: 0;
+  padding: 10px 12px;
+  color: #16784c;
+  background: #f0faf4;
+  border: 1px solid #cde9d9;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.access-card {
+  display: grid;
+  gap: 13px;
+}
+
+.access-card .login-brand,
+.access-card .login-kicker,
+.access-card h1,
+.access-card .login-description {
+  margin-bottom: 0;
+}
+
+.access-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.admin-requests {
+  display: grid;
+  gap: 14px;
+}
+
+.admin-request {
+  min-width: 0;
+  padding: 18px;
+  background: #fff;
+  border: 1px solid #e7ebf1;
+  border-radius: 13px;
+  box-shadow: 0 5px 20px rgba(26, 44, 71, 0.035);
+}
+
+.admin-request-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.admin-request-heading h2 {
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+  color: #1b2c43;
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.admin-request-heading p {
+  margin: 0;
+  color: #8591a1;
+  font-size: 11px;
+}
+
+.request-status {
+  flex: 0 0 auto;
+  padding: 5px 8px;
+  color: #94651f;
+  background: #fff4dc;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 750;
+}
+
+.admin-request-details {
+  display: grid;
+  gap: 13px;
+  margin: 0;
+  padding: 15px 0;
+}
+
+.admin-request-details div {
+  min-width: 0;
+}
+
+.admin-request-details dt {
+  margin-bottom: 4px;
+  color: #8792a2;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.admin-request-details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #46566c;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.admin-request-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  padding-top: 13px;
+  border-top: 1px solid #edf0f4;
+}
+
+.admin-request-actions .button {
+  min-height: 38px;
+}
+
 .form-error,
 .auth-error-banner {
   margin: 0;
@@ -1270,6 +1406,274 @@ h1 {
   border-radius: 8px;
   font-size: 12px;
   line-height: 1.5;
+}
+
+.login-form select,
+.admin-record-fields input,
+.admin-record-fields select,
+.admin-department-create input,
+.admin-student-identity input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0 11px;
+  color: #253850;
+  background: #fff;
+  border: 1px solid #dfe5ed;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 13px;
+}
+
+.login-form select:focus,
+.admin-record-fields input:focus,
+.admin-record-fields select:focus,
+.admin-department-create input:focus,
+.admin-student-identity input:focus {
+  border-color: #7090e6;
+  outline: 3px solid rgba(49, 95, 213, 0.13);
+}
+
+.admin-tabs {
+  display: flex;
+  gap: 5px;
+  margin: 0 0 26px;
+  padding: 4px;
+  overflow-x: auto;
+  background: #eef2f7;
+  border-radius: 10px;
+}
+
+.admin-tab {
+  flex: 0 0 auto;
+  min-height: 38px;
+  padding: 0 13px;
+  color: #65748a;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.admin-tab.is-active {
+  color: #244bba;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(32, 54, 91, 0.1);
+}
+
+.admin-tab:focus-visible {
+  outline: 3px solid rgba(49, 95, 213, 0.25);
+  outline-offset: 1px;
+}
+
+.admin-list {
+  display: grid;
+  gap: 13px;
+}
+
+.admin-record {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 17px;
+  background: #fff;
+  border: 1px solid #e7ebf1;
+  border-radius: 13px;
+  box-shadow: 0 5px 20px rgba(26, 44, 71, 0.035);
+}
+
+.admin-record-heading,
+.admin-subheading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.admin-record-heading h2 {
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+  color: #1b2c43;
+  font-size: 15px;
+  font-weight: 750;
+}
+
+.admin-record-heading p {
+  margin: 0;
+  color: #8591a1;
+  font-size: 11px;
+}
+
+.admin-record-fields {
+  display: grid;
+  gap: 13px;
+  min-width: 0;
+}
+
+.admin-record-fields label,
+.admin-department-create label,
+.admin-student-identity label {
+  display: grid;
+  gap: 7px;
+  min-width: 0;
+  color: #46566c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.admin-record-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+}
+
+.admin-record-actions .button {
+  min-height: 38px;
+}
+
+.admin-note {
+  margin: 0 0 18px;
+  color: #65748a;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.admin-department-create {
+  display: grid;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 18px;
+  padding: 16px;
+  background: #fff;
+  border: 1px solid #e7ebf1;
+  border-radius: 12px;
+}
+
+.department-record {
+  align-items: end;
+}
+
+.request-status.is-active {
+  color: #16784c;
+  background: #e8f6ee;
+}
+
+.admin-student-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 18px 0 12px;
+  color: #758398;
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.admin-student-toolbar .search-field {
+  width: min(100%, 430px);
+}
+
+.admin-enrollment-create {
+  margin-bottom: 18px;
+  padding: 0 15px 15px;
+  background: #fff;
+  border: 1px solid #e7ebf1;
+  border-radius: 12px;
+}
+
+.admin-enrollment-create summary {
+  padding: 15px 0;
+  color: #26384f;
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 750;
+}
+
+.admin-enrollment-create[open] summary {
+  margin-bottom: 14px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.admin-enrollment-create form > .button {
+  justify-self: start;
+}
+
+.admin-student-record {
+  gap: 18px;
+}
+
+.admin-student-identity {
+  display: grid;
+  gap: 12px;
+  align-items: end;
+}
+
+.admin-student-identity > .button {
+  justify-self: start;
+}
+
+.admin-student-enrollments {
+  display: grid;
+  gap: 11px;
+  padding-top: 15px;
+  border-top: 1px solid #edf0f4;
+}
+
+.admin-subheading {
+  align-items: center;
+}
+
+.admin-subheading h3 {
+  margin: 0;
+  color: #26384f;
+  font-size: 13px;
+}
+
+.admin-subheading > span {
+  color: #758398;
+  font-size: 11px;
+}
+
+.admin-enrollment-row {
+  display: grid;
+  gap: 12px;
+  padding: 13px;
+  background: #f8faff;
+  border: 1px solid #e8edf5;
+  border-radius: 9px;
+}
+
+.admin-enrollment-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  align-items: baseline;
+  color: #65748a;
+  font-size: 11px;
+}
+
+.admin-enrollment-meta strong {
+  color: #26384f;
+  font-size: 12px;
+}
+
+.student-name-wrap {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+  overflow: hidden;
+}
+
+.student-code {
+  overflow: hidden;
+  color: #8792a2;
+  font-size: 10px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .auth-error-banner {
@@ -1333,6 +1737,129 @@ h1 {
   font-weight: 700;
 }
 
+.profile-layout {
+  display: grid;
+  gap: 16px;
+  align-items: start;
+}
+
+.profile-card {
+  min-width: 0;
+  padding: 19px;
+  background: #fff;
+  border: 1px solid #e7ebf1;
+  border-radius: 13px;
+  box-shadow: 0 5px 20px rgba(26, 44, 71, 0.035);
+}
+
+.profile-card-heading {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding-bottom: 17px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.profile-card-heading h2 {
+  margin: 0 0 5px;
+  color: #1b2c43;
+  font-size: 16px;
+  font-weight: 750;
+  letter-spacing: -0.35px;
+}
+
+.profile-card-heading p {
+  margin: 0;
+  color: #8591a1;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.profile-monogram,
+.security-mark {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: #315fd5;
+  background: #edf2ff;
+  border-radius: 11px;
+  font-size: 16px;
+  font-weight: 800;
+}
+
+.security-mark {
+  color: #596a81;
+  background: #f0f3f7;
+}
+
+.profile-form {
+  display: grid;
+  gap: 15px;
+  margin-top: 18px;
+}
+
+.profile-form label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 7px 8px;
+  color: #46566c;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.profile-form input {
+  width: 100%;
+  height: 42px;
+  grid-column: 1 / -1;
+  padding: 0 11px;
+  color: #253850;
+  background: #fff;
+  border: 1px solid #dfe5ed;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.profile-form input::placeholder {
+  color: #a4afbd;
+}
+
+.profile-form input[readonly] {
+  color: #6d7b8e;
+  background: #f7f9fc;
+}
+
+.optional-label {
+  justify-self: end;
+  color: #8995a4;
+  font-size: 11px;
+  font-weight: 550;
+}
+
+.profile-feedback {
+  margin: 0;
+  padding: 10px 12px;
+  color: #16784c;
+  background: #f0faf4;
+  border: 1px solid #cde9d9;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.profile-feedback.is-error {
+  color: #a43e42;
+  background: #fff0ef;
+  border-color: #f1d3d1;
+}
+
+.profile-submit {
+  width: 100%;
+  margin-top: 1px;
+}
+
 @media (min-width: 720px) {
   .topbar {
     height: 68px;
@@ -1351,6 +1878,39 @@ h1 {
   .page-content {
     width: calc(100% - 48px);
     padding: 42px 0 40px;
+  }
+
+  .profile-card {
+    padding: 24px;
+  }
+
+  .admin-request {
+    padding: 22px;
+  }
+
+  .admin-record {
+    padding: 22px;
+  }
+
+  .admin-record-fields,
+  .admin-enrollment-create form {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-department-create {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .admin-student-identity {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .admin-student-identity > .button {
+    grid-column: 1 / -1;
+  }
+
+  .admin-request-details {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .page-heading {
@@ -1655,6 +2215,29 @@ h1 {
   .page-content {
     width: min(1200px, calc(100% - 64px));
     padding-top: 53px;
+  }
+
+  .admin-record-fields,
+  .admin-enrollment-create form {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .admin-student-identity {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  }
+
+  .admin-student-identity > .button {
+    grid-column: auto;
+  }
+
+  .profile-layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(320px, 0.85fr);
+    gap: 20px;
+  }
+
+  .profile-submit {
+    width: fit-content;
+    min-width: 150px;
   }
 
   .summary-strip {
