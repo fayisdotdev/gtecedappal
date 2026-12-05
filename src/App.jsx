@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import { isSupabaseConfigured, supabase } from "./lib/supabase.js";
 
 const logoUrl = `${import.meta.env.BASE_URL}images/gtec-edappal-logo.png`;
+const LEGACY_ATTENDANCE_SUBJECT = "Unassigned / historical";
 
 function localDateKey(date = new Date()) {
   const year = date.getFullYear();
@@ -41,11 +42,21 @@ function fromAttendanceRow(row) {
     status: row.status,
     isLate: row.is_late,
     time: row.arrival_time?.slice(0, 5) ?? "",
+    markedBy: row.marked_by,
+    markerName: row.marker_name ?? "",
+    markerEmail: row.marker_email ?? "",
+    markerSubject: row.marker_subject ?? "",
+    attendanceSubject: row.attendance_subject ?? "",
   };
 }
 
 function errorMessage(error) {
-  return error instanceof Error ? error.message : "An unexpected error occurred.";
+  if (error instanceof Error) return error.message;
+  if (typeof error === "object" && error !== null && "message" in error) {
+    const message = error.message;
+    if (typeof message === "string" && message.trim()) return message;
+  }
+  return "An unexpected error occurred.";
 }
 
 function Icon({ name, size = 18 }) {
@@ -274,6 +285,7 @@ function StudentDialog({ courses, onClose, onAdd }) {
 function LoginPage({ onSignedIn }) {
   const [isSignUp, setIsSignUp] = useState(false);
   const [email, setEmail] = useState("");
+  const [teacherName, setTeacherName] = useState("");
   const [mobileNumber, setMobileNumber] = useState("");
   const [subject, setSubject] = useState("");
   const [department, setDepartment] = useState("");
@@ -337,6 +349,7 @@ function LoginPage({ onSignedIn }) {
           options: {
             data: {
               account_type: "teacher",
+              teacher_name: teacherName.trim(),
               mobile_number: mobileNumber.trim(),
               subject: subject.trim(),
               department: selectedDepartment.name,
@@ -397,6 +410,17 @@ function LoginPage({ onSignedIn }) {
           {isSignUp && (
             <>
               <label>
+                Teacher name
+                <input
+                  required
+                  maxLength={100}
+                  autoComplete="name"
+                  value={teacherName}
+                  onChange={(event) => setTeacherName(event.target.value)}
+                  placeholder="Your full name"
+                />
+              </label>
+              <label>
                 <span>
                   Mobile number <span className="optional-label">Optional</span>
                 </span>
@@ -410,10 +434,9 @@ function LoginPage({ onSignedIn }) {
                 />
               </label>
               <label>
-                <span>
-                  Subject <span className="optional-label">Optional</span>
-                </span>
+                Subject
                 <input
+                  required
                   maxLength={100}
                   value={subject}
                   onChange={(event) => setSubject(event.target.value)}
@@ -445,7 +468,9 @@ function LoginPage({ onSignedIn }) {
               )}
               {!departmentsLoading && departments.length === 0 && !departmentError && (
                 <p className="form-error" role="status">
-                  No departments are available yet. Contact the administrator.
+                  No active departments are available. An administrator must add
+                  or activate one in Admin workspace → Departments before teachers
+                  can request access.
                 </p>
               )}
             </>
@@ -585,6 +610,7 @@ function AccountAccessPage({
 
 function AdminApprovalsPage() {
   const [requests, setRequests] = useState([]);
+  const [departments, setDepartments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -597,18 +623,31 @@ function AdminApprovalsPage() {
     setLoading(true);
     setLoadError("");
 
-    supabase
-      .from("teacher_signup_requests")
-      .select(
-        "user_id, email, mobile_number, subject, department:departments(name), created_at",
-      )
-      .eq("status", "pending")
-      .order("created_at", { ascending: true })
-      .limit(100)
-      .then(({ data, error }) => {
+    Promise.all([
+      supabase
+        .from("teacher_signup_requests")
+        .select(
+          "user_id, email, teacher_name, mobile_number, subject, department_id, department:departments(name), created_at",
+        )
+        .eq("status", "pending")
+        .order("created_at", { ascending: true })
+        .limit(100),
+      supabase
+        .from("departments")
+        .select("id, name, is_active")
+        .order("name"),
+    ])
+      .then(([requestResult, departmentResult]) => {
         if (!active) return;
-        if (error) throw error;
-        setRequests(data ?? []);
+        if (requestResult.error) throw requestResult.error;
+        if (departmentResult.error) throw departmentResult.error;
+        setRequests(
+          (requestResult.data ?? []).map((request) => ({
+            ...request,
+            original_department_id: request.department_id,
+          })),
+        );
+        setDepartments(departmentResult.data ?? []);
       })
       .catch((error) => {
         if (active) setLoadError(errorMessage(error));
@@ -621,6 +660,46 @@ function AdminApprovalsPage() {
       active = false;
     };
   }, [reloadRequests]);
+
+  async function movePendingRequest(request) {
+    const department = departments.find(
+      (item) => item.id === request.department_id && item.is_active,
+    );
+    if (!department) return;
+
+    setSavingUserId(request.user_id);
+    setActionError("");
+    setNotice("");
+    try {
+      const { error } = await supabase.rpc(
+        "admin_set_pending_teacher_department",
+        {
+          p_user_id: request.user_id,
+          p_department_id: department.id,
+        },
+      );
+      if (error) throw error;
+      setRequests((current) =>
+        current.map((item) =>
+          item.user_id === request.user_id
+            ? {
+                ...item,
+                department_id: department.id,
+                original_department_id: department.id,
+                department: { name: department.name },
+              }
+            : item,
+        ),
+      );
+      setNotice(`${request.email} was moved to ${department.name}.`);
+    } catch (error) {
+      setActionError(
+        `The request department could not be changed: ${errorMessage(error)}`,
+      );
+    } finally {
+      setSavingUserId("");
+    }
+  }
 
   async function reviewRequest(request, status) {
     setSavingUserId(request.user_id);
@@ -710,6 +789,10 @@ function AdminApprovalsPage() {
               </div>
               <dl className="admin-request-details">
                 <div>
+                  <dt>Teacher name</dt>
+                  <dd>{request.teacher_name || "Not provided"}</dd>
+                </div>
+                <div>
                   <dt>Mobile</dt>
                   <dd>{request.mobile_number || "Not provided"}</dd>
                 </div>
@@ -722,11 +805,72 @@ function AdminApprovalsPage() {
                   <dd>{request.department?.name || "Not provided"}</dd>
                 </div>
               </dl>
+              <div className="pending-department-editor">
+                <label>
+                  Move request to
+                  <select
+                    value={request.department_id ?? ""}
+                    disabled={Boolean(savingUserId)}
+                    onChange={(event) => {
+                      const departmentId = event.target.value;
+                      setRequests((current) =>
+                        current.map((item) =>
+                          item.user_id === request.user_id
+                            ? { ...item, department_id: departmentId }
+                            : item,
+                        ),
+                      );
+                    }}
+                  >
+                    <option value="" disabled>
+                      Choose a department
+                    </option>
+                    {departments
+                      .filter(
+                        (department) =>
+                          department.is_active ||
+                          department.id === request.department_id,
+                      )
+                      .map((department) => (
+                        <option key={department.id} value={department.id}>
+                          {department.name}
+                          {!department.is_active ? " (inactive)" : ""}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <button
+                  className="button button-outline"
+                  type="button"
+                  disabled={
+                    Boolean(savingUserId) ||
+                    request.department_id === request.original_department_id ||
+                    !departments.some(
+                      (department) =>
+                        department.id === request.department_id &&
+                        department.is_active,
+                    )
+                  }
+                  onClick={() => movePendingRequest(request)}
+                >
+                  {savingUserId === request.user_id
+                    ? "Moving…"
+                    : "Save department"}
+                </button>
+              </div>
+              {request.department_id !== request.original_department_id && (
+                <p className="pending-department-hint">
+                  Save the department change before reviewing this request.
+                </p>
+              )}
               <div className="admin-request-actions">
                 <button
                   className="button button-primary"
                   type="button"
-                  disabled={Boolean(savingUserId)}
+                  disabled={
+                    Boolean(savingUserId) ||
+                    request.department_id !== request.original_department_id
+                  }
                   onClick={() => reviewRequest(request, "approved")}
                 >
                   {savingUserId === request.user_id ? "Saving…" : "Approve"}
@@ -734,7 +878,10 @@ function AdminApprovalsPage() {
                 <button
                   className="button button-outline"
                   type="button"
-                  disabled={Boolean(savingUserId)}
+                  disabled={
+                    Boolean(savingUserId) ||
+                    request.department_id !== request.original_department_id
+                  }
                   onClick={() => reviewRequest(request, "rejected")}
                 >
                   Decline
@@ -755,6 +902,7 @@ function AdminTeachersPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [savingUserId, setSavingUserId] = useState("");
+  const [teacherFilter, setTeacherFilter] = useState("approved");
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
@@ -766,7 +914,7 @@ function AdminTeachersPage() {
       supabase
         .from("teacher_signup_requests")
         .select(
-          "user_id, email, mobile_number, subject, department_id, status, is_active, department:departments(id, name)",
+          "user_id, email, teacher_name, mobile_number, subject, department_id, status, is_active, department:departments(id, name)",
         )
         .order("email"),
       supabase
@@ -809,6 +957,7 @@ function AdminTeachersPage() {
     try {
       const { error: saveError } = await supabase.rpc("admin_update_teacher", {
         p_user_id: updated.user_id,
+        p_teacher_name: updated.teacher_name,
         p_mobile_number: updated.mobile_number,
         p_subject: updated.subject,
         p_department_id: updated.department_id,
@@ -835,24 +984,67 @@ function AdminTeachersPage() {
     }
   }
 
-  async function reopenRequest(teacher) {
+  async function activateTeacher(teacher) {
     setSavingUserId(teacher.user_id);
     setError("");
     setNotice("");
     try {
       const { error: updateError } = await supabase.rpc("admin_set_teacher_status", {
         p_user_id: teacher.user_id,
-        p_status: "pending",
+        p_status: "approved",
       });
       if (updateError) throw updateError;
-      updateTeacher(teacher.user_id, "status", "pending");
-      setNotice(`Reopened the signup request for ${teacher.email}.`);
+      setTeachers((current) =>
+        current.map((item) =>
+          item.user_id === teacher.user_id
+            ? { ...item, status: "approved", is_active: true }
+            : item,
+        ),
+      );
+      setNotice(`${teacher.email} was approved and activated.`);
     } catch (updateError) {
-      setError(`The request could not be reopened: ${errorMessage(updateError)}`);
+      setError(`The teacher could not be activated: ${errorMessage(updateError)}`);
     } finally {
       setSavingUserId("");
     }
   }
+
+  const teacherFilters = [
+    {
+      key: "approved",
+      label: "Approved",
+      count: teachers.filter((teacher) => teacher.status === "approved").length,
+    },
+    {
+      key: "active",
+      label: "Active",
+      count: teachers.filter(
+        (teacher) => teacher.status === "approved" && teacher.is_active,
+      ).length,
+    },
+    {
+      key: "deactivated",
+      label: "Deactivated",
+      count: teachers.filter(
+        (teacher) => teacher.status === "approved" && !teacher.is_active,
+      ).length,
+    },
+    {
+      key: "declined",
+      label: "Declined",
+      count: teachers.filter((teacher) => teacher.status === "rejected").length,
+    },
+  ];
+  const visibleTeachers = teachers.filter((teacher) => {
+    if (teacherFilter === "approved") return teacher.status === "approved";
+    if (teacherFilter === "active") {
+      return teacher.status === "approved" && teacher.is_active;
+    }
+    if (teacherFilter === "deactivated") {
+      return teacher.status === "approved" && !teacher.is_active;
+    }
+    return teacher.status === "rejected";
+  });
 
   return (
     <>
@@ -875,7 +1067,23 @@ function AdminTeachersPage() {
       <p className="admin-note">
         Changing a teacher&apos;s department does not move their student
         enrollments. Reassign or deactivate those separately in Students.
+        Pending requests are reviewed in Signup requests.
       </p>
+      <nav className="admin-tabs" aria-label="Teacher status">
+        {teacherFilters.map((filter) => (
+          <button
+            className={
+              teacherFilter === filter.key ? "admin-tab is-active" : "admin-tab"
+            }
+            key={filter.key}
+            type="button"
+            aria-pressed={teacherFilter === filter.key}
+            onClick={() => setTeacherFilter(filter.key)}
+          >
+            {filter.label} <span>({filter.count})</span>
+          </button>
+        ))}
+      </nav>
       {(error || notice) && (
         <p
           className={error ? "profile-feedback is-error" : "profile-feedback"}
@@ -888,22 +1096,23 @@ function AdminTeachersPage() {
         <div className="empty-state" role="status">
           <h2>Loading teacher accounts</h2>
         </div>
-      ) : !error && teachers.length === 0 ? (
+      ) : !error && visibleTeachers.length === 0 ? (
         <div className="empty-state">
-          <h2>No teacher accounts found</h2>
+          <h2>No {teacherFilter} teachers</h2>
         </div>
       ) : (
         <div className="admin-list">
-          {teachers.map((teacher) => (
+          {visibleTeachers.map((teacher) => (
             <article className="admin-record" key={teacher.user_id}>
               <div className="admin-record-heading">
                 <div>
-                  <h2>{teacher.email || "Email unavailable"}</h2>
+                  <h2>{teacher.teacher_name || "Name not provided"}</h2>
                   <p>
+                    {teacher.email || "Email unavailable"} ·{" "}
                     {teacher.status === "approved"
                       ? teacher.is_active
                         ? "Approved · Active"
-                        : "Approved · Suspended"
+                        : "Approved · Deactivated"
                       : teacher.status === "pending"
                         ? "Signup pending"
                         : "Signup declined"}
@@ -911,18 +1120,33 @@ function AdminTeachersPage() {
                 </div>
                 {teacher.status === "rejected" && (
                   <button
-                    className="button button-outline"
+                    className="button button-primary"
                     type="button"
                     disabled={Boolean(savingUserId)}
-                    onClick={() => reopenRequest(teacher)}
+                    onClick={() => activateTeacher(teacher)}
                   >
                     {savingUserId === teacher.user_id
-                      ? "Reopening…"
-                      : "Reopen request"}
+                      ? "Activating…"
+                      : "Approve and activate"}
                   </button>
                 )}
               </div>
               <div className="admin-record-fields">
+                <label>
+                  Teacher name
+                  <input
+                    required
+                    maxLength={100}
+                    value={teacher.teacher_name ?? ""}
+                    onChange={(event) =>
+                      updateTeacher(
+                        teacher.user_id,
+                        "teacher_name",
+                        event.target.value,
+                      )
+                    }
+                  />
+                </label>
                 <label>
                   Mobile number
                   <input
@@ -941,6 +1165,7 @@ function AdminTeachersPage() {
                 <label>
                   Subject
                   <input
+                    required
                     maxLength={100}
                     value={teacher.subject}
                     onChange={(event) =>
@@ -991,7 +1216,7 @@ function AdminTeachersPage() {
                       })
                     }
                   >
-                    {teacher.is_active ? "Suspend access" : "Restore access"}
+                    {teacher.is_active ? "Deactivate teacher" : "Activate teacher"}
                   </button>
                 )}
               </div>
@@ -1005,6 +1230,7 @@ function AdminTeachersPage() {
 
 function AdminDepartmentsPage() {
   const [departments, setDepartments] = useState([]);
+  const [teachers, setTeachers] = useState([]);
   const [newName, setNewName] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -1017,14 +1243,63 @@ function AdminDepartmentsPage() {
     let active = true;
     setLoading(true);
     setError("");
-    supabase
-      .from("departments")
-      .select("id, name, is_active")
-      .order("name")
-      .then(({ data, error }) => {
+    Promise.all([
+      supabase
+        .from("departments")
+        .select("id, name, is_active")
+        .order("name"),
+      supabase.rpc("admin_department_reference_counts"),
+      supabase.from("department_heads").select("department_id, user_id"),
+      supabase
+        .from("teacher_signup_requests")
+        .select("user_id, email, teacher_name, department_id, status, is_active")
+        .order("email"),
+    ])
+      .then(([departmentResult, countResult, headsResult, teacherResult]) => {
         if (!active) return;
-        if (error) throw error;
-        setDepartments(data ?? []);
+        if (departmentResult.error) throw departmentResult.error;
+        if (countResult.error) throw countResult.error;
+        if (headsResult.error) throw headsResult.error;
+        if (teacherResult.error) throw teacherResult.error;
+        const teachersById = new Map(
+          (teacherResult.data ?? []).map((teacher) => [
+            teacher.user_id,
+            teacher,
+          ]),
+        );
+        const assignedHeadIds = new Set(
+          (headsResult.data ?? []).map((head) => head.user_id),
+        );
+        const headsByDepartment = new Map();
+        for (const head of headsResult.data ?? []) {
+          const teacher = teachersById.get(head.user_id);
+          if (!teacher) continue;
+          const current = headsByDepartment.get(head.department_id) ?? [];
+          current.push(teacher);
+          headsByDepartment.set(head.department_id, current);
+        }
+        const countsByDepartment = new Map(
+          (countResult.data ?? []).map((item) => [
+            item.department_id,
+            {
+              enrollmentCount: Number(item.enrollment_count ?? 0),
+              teacherCount: Number(item.teacher_count ?? 0),
+            },
+          ]),
+        );
+        setDepartments(
+          (departmentResult.data ?? []).map((department) => ({
+            ...department,
+            heads: headsByDepartment.get(department.id) ?? [],
+            ...countsByDepartment.get(department.id),
+          })),
+        );
+        setTeachers(
+          (teacherResult.data ?? []).map((teacher) => ({
+            ...teacher,
+            isDepartmentHead: assignedHeadIds.has(teacher.user_id),
+          })),
+        );
       })
       .catch((error) => {
         if (active) setError(errorMessage(error));
@@ -1050,7 +1325,15 @@ function AdminDepartmentsPage() {
         .single();
       if (error) throw error;
       setDepartments((current) =>
-        [...current, data].sort((a, b) => a.name.localeCompare(b.name)),
+        [
+          ...current,
+          {
+            ...data,
+            heads: [],
+            teacherCount: 0,
+            enrollmentCount: 0,
+          },
+        ].sort((a, b) => a.name.localeCompare(b.name)),
       );
       setNewName("");
       setNotice(`${data.name} was added.`);
@@ -1088,13 +1371,123 @@ function AdminDepartmentsPage() {
     }
   }
 
+  async function deleteDepartment(department) {
+    if (department.teacherCount > 0 || department.enrollmentCount > 0) {
+      setError("Move or remove all teachers and student enrollments first.");
+      return;
+    }
+    if (
+      !window.confirm(
+        `Permanently delete the empty department "${department.name}"?`,
+      )
+    ) {
+      return;
+    }
+
+    setSavingId(department.id);
+    setError("");
+    setNotice("");
+    try {
+      const { error } = await supabase.rpc("admin_delete_department", {
+        p_department_id: department.id,
+      });
+      if (error) throw error;
+      setDepartments((current) =>
+        current.filter((item) => item.id !== department.id),
+      );
+      setNotice(`${department.name} was deleted.`);
+    } catch (error) {
+      setError(`Department could not be deleted: ${errorMessage(error)}`);
+    } finally {
+      setSavingId("");
+    }
+  }
+
+  async function assignDepartmentHead(department, userId) {
+    const teacher = teachers.find((item) => item.user_id === userId);
+    if (!teacher) {
+      setError("The selected teacher could not be found.");
+      return;
+    }
+    setSavingId(department.id);
+    setError("");
+    setNotice("");
+    try {
+      const { error } = await supabase.rpc("admin_assign_department_head", {
+        p_department_id: department.id,
+        p_user_id: userId,
+      });
+      if (error) throw error;
+      setDepartments((current) =>
+        current.map((item) =>
+          item.id === department.id
+            ? { ...item, heads: [...item.heads, teacher] }
+            : item,
+        ),
+      );
+      setTeachers((current) =>
+        current.map((item) =>
+          item.user_id === userId
+            ? { ...item, isDepartmentHead: true }
+            : item,
+        ),
+      );
+      setNotice(
+        `${teacher.teacher_name || teacher.email} is now a department head.`,
+      );
+    } catch (error) {
+      setError(`Department head could not be assigned: ${errorMessage(error)}`);
+    } finally {
+      setSavingId("");
+    }
+  }
+
+  async function removeDepartmentHead(department, userId) {
+    setSavingId(department.id);
+    setError("");
+    setNotice("");
+    try {
+      const { error } = await supabase.rpc("admin_remove_department_head", {
+        p_department_id: department.id,
+        p_user_id: userId,
+      });
+      if (error) throw error;
+      setDepartments((current) =>
+        current.map((item) =>
+          item.id === department.id
+            ? {
+                ...item,
+                heads: item.heads.filter((head) => head.user_id !== userId),
+              }
+            : item,
+        ),
+      );
+      setTeachers((current) =>
+        current.map((item) =>
+          item.user_id === userId
+            ? { ...item, isDepartmentHead: false }
+            : item,
+        ),
+      );
+      const teacher = teachers.find((item) => item.user_id === userId);
+      setNotice(
+        `${teacher?.teacher_name || teacher?.email || "Teacher"} is no longer a department head.`,
+      );
+    } catch (error) {
+      setError(`Department head could not be removed: ${errorMessage(error)}`);
+    } finally {
+      setSavingId("");
+    }
+  }
+
   return (
     <>
       <section className="page-heading" aria-labelledby="admin-departments-title">
         <div>
           <h1 id="admin-departments-title">Departments</h1>
           <p className="page-subtitle">
-            Add or rename departments. Deactivate departments instead of deleting.
+            Move teachers and student enrollments before deleting a department.
+            Deactivation keeps it available for existing records.
           </p>
         </div>
         <button
@@ -1139,8 +1532,16 @@ function AdminDepartmentsPage() {
             <DepartmentEditor
               key={department.id}
               department={department}
+              teachers={teachers}
               saving={savingId === department.id}
               onSave={(changes) => updateDepartment(department, changes)}
+              onDelete={() => deleteDepartment(department)}
+              onAssignHead={(userId) =>
+                assignDepartmentHead(department, userId)
+              }
+              onRemoveHead={(userId) =>
+                removeDepartmentHead(department, userId)
+              }
             />
           ))}
         </div>
@@ -1149,21 +1550,128 @@ function AdminDepartmentsPage() {
   );
 }
 
-function DepartmentEditor({ department, saving, onSave }) {
+function DepartmentEditor({
+  department,
+  teachers,
+  saving,
+  onSave,
+  onDelete,
+  onAssignHead,
+  onRemoveHead,
+}) {
   const [name, setName] = useState(department.name);
+  const [selectedHeadId, setSelectedHeadId] = useState("");
+  const headIds = new Set(department.heads.map((head) => head.user_id));
+  const eligibleHeads = teachers.filter(
+    (teacher) =>
+      teacher.status === "approved" &&
+      teacher.is_active &&
+      teacher.department_id === department.id &&
+      !teacher.isDepartmentHead,
+  );
+
+  useEffect(() => {
+    setSelectedHeadId("");
+  }, [department.id, department.heads.length]);
+
   return (
     <article className="admin-record department-record">
-      <label>
-        Department name
-        <input
-          maxLength={100}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-      </label>
-      <span className={department.is_active ? "request-status is-active" : "request-status"}>
-        {department.is_active ? "Active" : "Inactive"}
-      </span>
+      <div className="admin-record-fields department-record-heading">
+        <label>
+          Department name
+          <input
+            maxLength={100}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+        </label>
+        <span
+          className={
+            department.is_active
+              ? "request-status is-active"
+              : "request-status is-inactive"
+          }
+        >
+          {department.is_active ? "Active" : "Inactive"}
+        </span>
+      </div>
+      <p className="department-reference-counts">
+        {department.teacherCount} teacher
+        {department.teacherCount === 1 ? "" : "s"} ·{" "}
+        {department.enrollmentCount} enrollment
+        {department.enrollmentCount === 1 ? "" : "s"}
+      </p>
+      <section className="department-head-editor" aria-label="Department heads">
+        <div className="department-head-heading">
+          <h3>Department heads</h3>
+          <span>{department.heads.length} of 2 assigned</span>
+        </div>
+        {department.heads.length > 0 ? (
+          <ul className="department-head-list">
+            {department.heads.map((head) => (
+              <li key={head.user_id}>
+                <span>
+                  <strong>{head.teacher_name || head.email}</strong>
+                  {head.teacher_name && <small>{head.email}</small>}
+                </span>
+                <button
+                  className="button button-quiet"
+                  type="button"
+                  disabled={saving}
+                  onClick={() => onRemoveHead(head.user_id)}
+                >
+                  Remove
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="department-head-empty">No heads assigned yet.</p>
+        )}
+        {department.is_active &&
+          department.heads.length < 2 &&
+          eligibleHeads.length > 0 && (
+            <div className="department-head-assign">
+              <label>
+                Assign an active teacher
+                <select
+                  value={selectedHeadId}
+                  disabled={saving}
+                  onChange={(event) => setSelectedHeadId(event.target.value)}
+                >
+                  <option value="">Choose a teacher</option>
+                  {eligibleHeads
+                    .filter((teacher) => !headIds.has(teacher.user_id))
+                    .map((teacher) => (
+                      <option key={teacher.user_id} value={teacher.user_id}>
+                        {teacher.teacher_name || teacher.email}
+                        {teacher.teacher_name ? ` (${teacher.email})` : ""}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <button
+                className="button button-outline"
+                type="button"
+                disabled={saving || !selectedHeadId}
+                onClick={() => onAssignHead(selectedHeadId)}
+              >
+                {saving ? "Saving…" : "Assign HOD"}
+              </button>
+            </div>
+          )}
+        {department.is_active &&
+          department.heads.length < 2 &&
+          eligibleHeads.length === 0 && (
+            <p className="department-head-empty">
+              No unassigned active teachers are available in this department.
+            </p>
+          )}
+        <p className="department-head-help">
+          HODs can view this department&apos;s attendance history. Up to two
+          active, approved teachers can be assigned.
+        </p>
+      </section>
       <div className="admin-record-actions">
         <button
           className="button button-primary"
@@ -1180,6 +1688,23 @@ function DepartmentEditor({ department, saving, onSave }) {
           onClick={() => onSave({ is_active: !department.is_active })}
         >
           {department.is_active ? "Deactivate" : "Activate"}
+        </button>
+        <button
+          className="button button-danger"
+          type="button"
+          disabled={
+            saving ||
+            department.teacherCount > 0 ||
+            department.enrollmentCount > 0
+          }
+          title={
+            department.teacherCount > 0 || department.enrollmentCount > 0
+              ? "Move or remove all teachers and enrollments before deleting."
+              : "Permanently delete this empty department."
+          }
+          onClick={onDelete}
+        >
+          {saving ? "Deleting…" : "Delete department"}
         </button>
       </div>
     </article>
@@ -1519,7 +2044,9 @@ function AdminStudentRecord({ student, departments, teachers, onChanged }) {
     <article className="admin-record admin-student-record">
       <AdminStudentIdentity
         student={student}
+        enrollmentCount={student.enrollments.length}
         onSaved={(message) => onChanged(message)}
+        onDeleted={() => onChanged("Student and all department enrollments deleted.")}
       />
       <div className="admin-student-enrollments">
         <div className="admin-subheading">
@@ -1535,7 +2062,7 @@ function AdminStudentRecord({ student, departments, teachers, onChanged }) {
               enrollment={enrollment}
               departments={departments}
               teachers={teachers}
-              onSaved={() => onChanged()}
+              onSaved={(message) => onChanged(message)}
             />
           ))
         )}
@@ -1544,10 +2071,16 @@ function AdminStudentRecord({ student, departments, teachers, onChanged }) {
   );
 }
 
-function AdminStudentIdentity({ student, onSaved }) {
+function AdminStudentIdentity({
+  student,
+  enrollmentCount,
+  onSaved,
+  onDeleted,
+}) {
   const [studentCode, setStudentCode] = useState(student.student_code ?? "");
   const [name, setName] = useState(student.name);
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
 
   async function saveIdentity(event) {
@@ -1571,6 +2104,30 @@ function AdminStudentIdentity({ student, onSaved }) {
       setError(`Student identity could not be saved: ${errorMessage(error)}`);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function deleteStudent() {
+    if (
+      !window.confirm(
+        `Permanently delete "${student.name}" and all ${enrollmentCount} department enrollment(s)? Current attendance rows will be deleted; audit history will be retained.`,
+      )
+    ) {
+      return;
+    }
+
+    setDeleting(true);
+    setError("");
+    try {
+      const { error } = await supabase.rpc("admin_delete_student", {
+        p_student_id: student.id,
+      });
+      if (error) throw error;
+      onDeleted();
+    } catch (error) {
+      setError(`Student could not be deleted: ${errorMessage(error)}`);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -1599,8 +2156,20 @@ function AdminStudentIdentity({ student, onSaved }) {
           {error}
         </p>
       )}
-      <button className="button button-outline" type="submit" disabled={saving}>
+      <button
+        className="button button-outline"
+        type="submit"
+        disabled={saving || deleting}
+      >
         {saving ? "Saving…" : "Save identity"}
+      </button>
+      <button
+        className="button button-danger"
+        type="button"
+        disabled={saving || deleting}
+        onClick={deleteStudent}
+      >
+        {deleting ? "Deleting…" : "Delete student everywhere"}
       </button>
     </form>
   );
@@ -1630,6 +2199,7 @@ function AdminEnrollmentEditor({ enrollment, departments, teachers, onSaved }) {
     currentTeacherEligible ? enrollment.teacher_id : "",
   );
   const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -1655,6 +2225,34 @@ function AdminEnrollmentEditor({ enrollment, departments, teachers, onSaved }) {
       setError(`Enrollment could not be updated: ${errorMessage(error)}`);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function deleteEnrollment() {
+    const departmentName = enrollment.department?.name || "this department";
+    if (
+      !window.confirm(
+        `Remove this student from ${departmentName}? Its current attendance rows will be deleted, audit history retained, and other department enrollments kept.`,
+      )
+    ) {
+      return;
+    }
+
+    setDeleting(true);
+    setError("");
+    try {
+      const { error } = await supabase.rpc(
+        "admin_delete_student_enrollment",
+        { p_enrollment_id: enrollment.id },
+      );
+      if (error) throw error;
+      onSaved(
+        `Enrollment removed from ${departmentName}; other student records were kept.`,
+      );
+    } catch (error) {
+      setError(`Enrollment could not be deleted: ${errorMessage(error)}`);
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -1708,7 +2306,7 @@ function AdminEnrollmentEditor({ enrollment, departments, teachers, onSaved }) {
         <button
           className="button button-primary"
           type="button"
-          disabled={saving || !departmentId}
+          disabled={saving || deleting || !departmentId}
           onClick={() => saveAssignment()}
         >
           {saving ? "Saving…" : "Save enrollment"}
@@ -1716,13 +2314,263 @@ function AdminEnrollmentEditor({ enrollment, departments, teachers, onSaved }) {
         <button
           className="button button-outline"
           type="button"
-          disabled={saving || !departmentId}
+          disabled={saving || deleting || !departmentId}
           onClick={() => saveAssignment(!enrollment.is_active)}
         >
           {enrollment.is_active ? "Deactivate" : "Reactivate"}
         </button>
+        <button
+          className="button button-danger"
+          type="button"
+          disabled={saving || deleting}
+          onClick={deleteEnrollment}
+        >
+          {deleting ? "Removing…" : "Remove from department"}
+        </button>
       </div>
     </section>
+  );
+}
+
+function AdminAttendanceHistoryPage() {
+  const [departments, setDepartments] = useState([]);
+  const [events, setEvents] = useState([]);
+  const [departmentId, setDepartmentId] = useState("");
+  const [attendanceDate, setAttendanceDate] = useState(localDateKey());
+  const [search, setSearch] = useState("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+
+    async function loadHistory() {
+      try {
+        let auditQuery = supabase
+          .from("attendance_audit")
+          .select(
+            "id, action, student_id, department_id, attendance_date, status, is_late, arrival_time, attendance_subject, teacher_name, teacher_email, teacher_subject, changed_at",
+          )
+          .order("changed_at", { ascending: false })
+          .limit(500);
+        if (departmentId) {
+          auditQuery = auditQuery.eq("department_id", departmentId);
+        }
+        if (attendanceDate) {
+          auditQuery = auditQuery.eq("attendance_date", attendanceDate);
+        }
+
+        const [departmentResult, auditResult] = await Promise.all([
+          supabase
+            .from("departments")
+            .select("id, name")
+            .order("name"),
+          auditQuery,
+        ]);
+        if (!active) return;
+        if (departmentResult.error) throw departmentResult.error;
+        if (auditResult.error) throw auditResult.error;
+
+        const auditEvents = auditResult.data ?? [];
+        const studentIds = [
+          ...new Set(
+            auditEvents
+              .map((event) => event.student_id)
+              .filter((studentId) => Boolean(studentId)),
+          ),
+        ];
+        let studentRows = [];
+        if (studentIds.length > 0) {
+          const studentResult = await supabase
+            .from("students")
+            .select("id, name, student_code")
+            .in("id", studentIds);
+          if (!active) return;
+          if (studentResult.error) throw studentResult.error;
+          studentRows = studentResult.data ?? [];
+        }
+
+        const departmentsById = new Map(
+          (departmentResult.data ?? []).map((department) => [
+            department.id,
+            department,
+          ]),
+        );
+        const studentsById = new Map(
+          studentRows.map((student) => [student.id, student]),
+        );
+        setDepartments(departmentResult.data ?? []);
+        setEvents(
+          auditEvents.map((event) => ({
+            ...event,
+            department: departmentsById.get(event.department_id),
+            student: studentsById.get(event.student_id),
+          })),
+        );
+      } catch (loadError) {
+        if (active) setError(errorMessage(loadError));
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+
+    loadHistory();
+    return () => {
+      active = false;
+    };
+  }, [departmentId, attendanceDate]);
+
+  const searchTerm = search.trim().toLowerCase();
+  const visibleEvents = events.filter((event) => {
+    if (!searchTerm) return true;
+    return [
+      event.student?.name,
+      event.student?.student_code,
+      event.student_id,
+      event.department?.name,
+      event.teacher_name,
+      event.teacher_email,
+      event.teacher_subject,
+      event.attendance_subject,
+    ].some((value) => value?.toLowerCase().includes(searchTerm));
+  });
+
+  function titleFor(action) {
+    if (action === "insert") return "Marked";
+    if (action === "update") return "Updated";
+    if (action === "delete") return "Cleared";
+    return "Existing record before audit tracking";
+  }
+
+  return (
+    <>
+      <section className="page-heading" aria-labelledby="admin-history-title">
+        <div>
+          <h1 id="admin-history-title">Attendance history</h1>
+          <p className="page-subtitle">
+            Review attendance changes across departments, including the teacher
+            and subject recorded for each change.
+          </p>
+        </div>
+      </section>
+      <div className="admin-history-toolbar">
+        <label>
+          Department
+          <select
+            value={departmentId}
+            onChange={(event) => setDepartmentId(event.target.value)}
+          >
+            <option value="">All departments</option>
+            {departments.map((department) => (
+              <option key={department.id} value={department.id}>
+                {department.name}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Attendance date
+          <input
+            type="date"
+            value={attendanceDate}
+            onChange={(event) => setAttendanceDate(event.target.value)}
+          />
+        </label>
+        <label>
+          Search
+          <input
+            type="search"
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            placeholder="Student, teacher, email, or subject"
+          />
+        </label>
+      </div>
+      {error && (
+        <p className="profile-feedback is-error" role="alert">
+          Attendance history could not be loaded: {error}
+        </p>
+      )}
+      <p className="admin-note">
+        {loading
+          ? "Loading attendance history…"
+          : `Showing ${visibleEvents.length} of ${events.length} changes for the selected filters. Results are limited to the latest 500 changes.`}
+      </p>
+      {!loading && !error && visibleEvents.length === 0 ? (
+        <div className="empty-state">
+          <h2>No attendance changes found</h2>
+          <p>Try a different date, department, or search term.</p>
+        </div>
+      ) : (
+        <div className="admin-audit-list">
+          {visibleEvents.map((event) => (
+            <article className="admin-audit-entry" key={event.id}>
+              <div className="admin-audit-heading">
+                <div>
+                  <h2>
+                    {event.student?.name ||
+                      `Deleted student${
+                        event.student_id
+                          ? ` (${event.student_id.slice(0, 8)})`
+                          : ""
+                      }`}
+                  </h2>
+                  <p>
+                    {event.student?.student_code
+                      ? `Student ID ${event.student.student_code} · `
+                      : ""}
+                    {event.department?.name || "Department no longer available"}
+                  </p>
+                </div>
+                <span className="admin-audit-action">
+                  {titleFor(event.action)}
+                </span>
+              </div>
+              <div className="admin-audit-summary">
+                <strong>
+                  {event.attendance_subject || LEGACY_ATTENDANCE_SUBJECT}
+                </strong>
+                <span>
+                  Attendance:{" "}
+                  {event.attendance_date
+                    ? formatDate(event.attendance_date)
+                    : "Date not recorded"}
+                </span>
+                <span>
+                  {event.status === "present"
+                    ? "Present"
+                    : event.status === "absent"
+                      ? "Absent"
+                      : "No current mark"}
+                  {event.is_late && event.arrival_time
+                    ? ` · Late, arrived ${formatTime(event.arrival_time)}`
+                    : ""}
+                </span>
+                <time dateTime={event.changed_at}>
+                  {new Date(event.changed_at).toLocaleString()}
+                </time>
+              </div>
+              <dl className="attendance-marker-details">
+                <div>
+                  <dt>Teacher</dt>
+                  <dd>{event.teacher_name || "Not recorded"}</dd>
+                </div>
+                <div>
+                  <dt>Email</dt>
+                  <dd>{event.teacher_email || "Not recorded"}</dd>
+                </div>
+                <div>
+                  <dt>Teacher subject</dt>
+                  <dd>{event.teacher_subject || "Not recorded"}</dd>
+                </div>
+              </dl>
+            </article>
+          ))}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -1733,6 +2581,7 @@ function AdminWorkspace() {
     ["teachers", "Teachers"],
     ["students", "Students"],
     ["departments", "Departments"],
+    ["history", "Attendance history"],
   ];
 
   return (
@@ -1754,6 +2603,7 @@ function AdminWorkspace() {
       {section === "teachers" && <AdminTeachersPage />}
       {section === "students" && <AdminStudentsPage />}
       {section === "departments" && <AdminDepartmentsPage />}
+      {section === "history" && <AdminAttendanceHistoryPage />}
     </>
   );
 }
@@ -1786,8 +2636,9 @@ function ConfigurationMessage() {
   );
 }
 
-function ProfilePage({ session }) {
+function ProfilePage({ session, onProfileUpdated }) {
   const [profile, setProfile] = useState({
+    teacherName: "",
     mobileNumber: "",
     subject: "",
     department: "",
@@ -1810,13 +2661,16 @@ function ProfilePage({ session }) {
 
     supabase
       .from("teacher_signup_requests")
-      .select("mobile_number, subject, department:departments(name)")
+      .select(
+        "teacher_name, mobile_number, subject, department:departments(name)",
+      )
       .eq("user_id", session.user.id)
       .single()
       .then(({ data, error }) => {
         if (!active) return;
         if (error) throw error;
         setProfile({
+          teacherName: data.teacher_name ?? "",
           mobileNumber: data.mobile_number ?? "",
           subject: data.subject ?? "",
           department: data.department?.name ?? "",
@@ -1843,6 +2697,7 @@ function ProfilePage({ session }) {
       const { data, error } = await supabase
         .from("teacher_signup_requests")
         .update({
+          teacher_name: profile.teacherName.trim(),
           mobile_number: profile.mobileNumber.trim(),
           subject: profile.subject.trim(),
         })
@@ -1852,6 +2707,7 @@ function ProfilePage({ session }) {
       if (error) throw error;
       if (!data) throw new Error("Your teacher profile could not be found.");
       setProfileMessage("Your profile details are saved.");
+      onProfileUpdated();
     } catch (error) {
       setProfileError(`Profile details could not be saved: ${errorMessage(error)}`);
     } finally {
@@ -1921,6 +2777,23 @@ function ProfilePage({ session }) {
               />
             </label>
             <label>
+              Teacher name
+              <input
+                required
+                maxLength={100}
+                autoComplete="name"
+                value={profile.teacherName}
+                disabled={profileLoading || Boolean(profileLoadError)}
+                onChange={(event) =>
+                  setProfile((current) => ({
+                    ...current,
+                    teacherName: event.target.value,
+                  }))
+                }
+                placeholder="Your full name"
+              />
+            </label>
+            <label>
               Mobile number <span className="optional-label">Optional</span>
               <input
                 type="tel"
@@ -1938,8 +2811,9 @@ function ProfilePage({ session }) {
               />
             </label>
             <label>
-              Subject <span className="optional-label">Optional</span>
+              Subject
               <input
+                required
                 maxLength={100}
                 value={profile.subject}
                 disabled={profileLoading || Boolean(profileLoadError)}
@@ -2041,6 +2915,139 @@ function ProfilePage({ session }) {
   );
 }
 
+function AttendanceHistoryDialog({ selection, onClose }) {
+  const dialogRef = useRef(null);
+  const [events, setEvents] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return undefined;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    setError("");
+
+    supabase
+      .from("attendance_audit")
+      .select(
+        "id, action, status, is_late, arrival_time, attendance_subject, teacher_name, teacher_email, teacher_subject, changed_at",
+      )
+      .eq("enrollment_id", selection.enrollmentId)
+      .eq("attendance_date", selection.attendanceDate)
+      .order("changed_at", { ascending: false })
+      .then(({ data, error }) => {
+        if (!active) return;
+        if (error) throw error;
+        setEvents(data ?? []);
+      })
+      .catch((error) => {
+        if (active) setError(errorMessage(error));
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [selection.enrollmentId, selection.attendanceDate]);
+
+  function eventTitle(action) {
+    if (action === "insert") return "Marked";
+    if (action === "update") return "Updated";
+    if (action === "delete") return "Cleared";
+    return "Existing record before audit tracking";
+  }
+
+  return (
+    <dialog
+      className="attendance-history-dialog"
+      ref={dialogRef}
+      aria-labelledby="attendance-history-title"
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === dialogRef.current) onClose();
+      }}
+    >
+      <div className="dialog-heading">
+        <div>
+          <p className="dialog-kicker">Attendance audit</p>
+          <h2 id="attendance-history-title">{selection.studentName}</h2>
+        </div>
+        <button
+          className="icon-button"
+          type="button"
+          aria-label="Close attendance history"
+          onClick={onClose}
+        >
+          <Icon name="close" />
+        </button>
+      </div>
+      <p className="dialog-description">
+        {formatDate(selection.attendanceDate)} · every mark, update, and clear
+        action is listed here.
+      </p>
+      {error && (
+        <p className="form-error" role="alert">
+          Attendance history could not be loaded: {error}
+        </p>
+      )}
+      {loading ? (
+        <p className="admin-note" role="status">
+          Loading attendance history…
+        </p>
+      ) : !error && events.length === 0 ? (
+        <p className="admin-note">
+          No changes were recorded for this student on this date.
+        </p>
+      ) : (
+        <ol className="attendance-history-list">
+          {events.map((event) => (
+            <li className="attendance-history-entry" key={event.id}>
+              <div className="attendance-history-heading">
+                <strong>{eventTitle(event.action)}</strong>
+                <time dateTime={event.changed_at}>
+                  {new Date(event.changed_at).toLocaleString()}
+                </time>
+              </div>
+              <p>
+                {event.attendance_subject || LEGACY_ATTENDANCE_SUBJECT} ·{" "}
+                {event.status === "present" ? "Present" : "Absent"}
+                {event.is_late && event.arrival_time
+                  ? ` · Late, arrived ${formatTime(event.arrival_time)}`
+                  : ""}
+              </p>
+              <dl className="attendance-marker-details">
+                <div>
+                  <dt>Teacher</dt>
+                  <dd>{event.teacher_name || "Not recorded"}</dd>
+                </div>
+                <div>
+                  <dt>Email</dt>
+                  <dd>{event.teacher_email || "Not recorded"}</dd>
+                </div>
+                <div>
+                  <dt>Subject</dt>
+                  <dd>{event.teacher_subject || "Not recorded"}</dd>
+                </div>
+              </dl>
+            </li>
+          ))}
+        </ol>
+      )}
+    </dialog>
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -2049,8 +3056,11 @@ export default function App() {
   const [accessUserId, setAccessUserId] = useState("");
   const [accessError, setAccessError] = useState("");
   const [accessRefresh, setAccessRefresh] = useState(0);
+  const [teacherSubject, setTeacherSubject] = useState("");
+  const [canViewHistory, setCanViewHistory] = useState(false);
   const [students, setStudents] = useState([]);
   const [attendance, setAttendance] = useState({});
+  const [legacyAttendance, setLegacyAttendance] = useState({});
   const [dataLoading, setDataLoading] = useState(false);
   const [dataError, setDataError] = useState("");
   const [reloadRegister, setReloadRegister] = useState(0);
@@ -2063,6 +3073,7 @@ export default function App() {
   const [courseFilter, setCourseFilter] = useState("all");
   const [batchFilter, setBatchFilter] = useState("all");
   const [showDialog, setShowDialog] = useState(false);
+  const [historySelection, setHistorySelection] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [activeTab, setActiveTab] = useState("attendance");
@@ -2128,6 +3139,8 @@ export default function App() {
       setAccountStatus("signed-out");
       setAccessUserId("");
       setAccessError("");
+      setTeacherSubject("");
+      setCanViewHistory(false);
       return undefined;
     }
 
@@ -2143,14 +3156,20 @@ export default function App() {
         .maybeSingle(),
       supabase
         .from("teacher_signup_requests")
-        .select("status, is_active")
+        .select("status, is_active, subject, department_id")
+        .eq("user_id", userId)
+        .maybeSingle(),
+      supabase
+        .from("department_heads")
+        .select("department_id")
         .eq("user_id", userId)
         .maybeSingle(),
     ])
-      .then(([adminResult, requestResult]) => {
+      .then(([adminResult, requestResult, headResult]) => {
         if (!active) return;
         if (adminResult.error) throw adminResult.error;
         if (requestResult.error) throw requestResult.error;
+        if (headResult.error) throw headResult.error;
 
         const nextStatus = adminResult.data
           ? "admin"
@@ -2158,6 +3177,17 @@ export default function App() {
               !requestResult.data.is_active
             ? "inactive"
             : requestResult.data?.status ?? "missing";
+        setTeacherSubject(requestResult.data?.subject?.trim() ?? "");
+        setCanViewHistory(
+          Boolean(
+            adminResult.data ||
+              (headResult.data &&
+                requestResult.data?.status === "approved" &&
+                requestResult.data.is_active &&
+                requestResult.data.department_id ===
+                  headResult.data.department_id),
+          ),
+        );
         setAccountStatus(nextStatus);
         setAccessUserId(userId);
         if (nextStatus === "admin") setActiveTab("admin");
@@ -2183,8 +3213,18 @@ export default function App() {
     ) {
       setStudents([]);
       setAttendance({});
+      setLegacyAttendance({});
       setDataLoading(false);
       setDataError("");
+      return undefined;
+    }
+
+    if (!teacherSubject) {
+      setStudents([]);
+      setAttendance({});
+      setLegacyAttendance({});
+      setDataLoading(false);
+      setDataError("Add your subject in Profile to open its attendance register.");
       return undefined;
     }
 
@@ -2193,6 +3233,7 @@ export default function App() {
     setDataError("");
     setStudents([]);
     setAttendance({});
+    setLegacyAttendance({});
 
     Promise.all([
       supabase
@@ -2203,7 +3244,9 @@ export default function App() {
         .eq("is_active", true),
       supabase
         .from("attendance")
-          .select("id, enrollment_id, status, is_late, arrival_time")
+        .select(
+          "id, enrollment_id, status, is_late, arrival_time, attendance_subject, attendance_subject_key, marked_by, marker_name, marker_email, marker_subject",
+        )
         .eq("attendance_date", selectedDate),
     ])
       .then(([studentResult, attendanceResult]) => {
@@ -2212,9 +3255,28 @@ export default function App() {
         if (attendanceResult.error) throw attendanceResult.error;
 
         setStudents((studentResult.data ?? []).map(fromStudentRow));
+        const subjectKey = teacherSubject.trim().toLowerCase();
+        const subjectRows = [];
+        const legacyRows = [];
+        for (const row of attendanceResult.data ?? []) {
+          if (row.attendance_subject_key === subjectKey) subjectRows.push(row);
+          if (
+            row.attendance_subject === LEGACY_ATTENDANCE_SUBJECT
+          ) {
+            legacyRows.push(row);
+          }
+        }
         setAttendance(
           Object.fromEntries(
-            (attendanceResult.data ?? []).map((row) => {
+            subjectRows.map((row) => {
+              const record = fromAttendanceRow(row);
+              return [record.studentId, record];
+            }),
+          ),
+        );
+        setLegacyAttendance(
+          Object.fromEntries(
+            legacyRows.map((row) => {
               const record = fromAttendanceRow(row);
               return [record.studentId, record];
             }),
@@ -2236,6 +3298,7 @@ export default function App() {
     session?.user?.id,
     accessUserId,
     accountStatus,
+    teacherSubject,
     selectedDate,
     reloadRegister,
   ]);
@@ -2345,14 +3408,20 @@ export default function App() {
           {
             enrollment_id: student.id,
             attendance_date: selectedDate,
+            attendance_subject: teacherSubject,
             status,
             is_late: status === "present" && isLate,
             arrival_time:
               status === "present" && isLate && time ? time : null,
           },
-          { onConflict: "enrollment_id,attendance_date" },
+          {
+            onConflict:
+              "enrollment_id,attendance_date,attendance_subject_key",
+          },
         )
-        .select("id, enrollment_id, status, is_late, arrival_time")
+        .select(
+          "id, enrollment_id, status, is_late, arrival_time, attendance_subject, attendance_subject_key, marked_by, marker_name, marker_email, marker_subject",
+        )
         .single();
       if (error) throw error;
 
@@ -2370,9 +3439,36 @@ export default function App() {
 
   async function updateStatus(student, status) {
     const existing = attendance[student.id];
+    if (existing?.status === status) {
+      await clearAttendance(student);
+      return;
+    }
     const isLate = status === "present" && Boolean(existing?.isLate);
     const time = isLate ? existing?.time ?? "" : "";
     await saveAttendance(student, status, isLate, time);
+  }
+
+  async function clearAttendance(student) {
+    setNotice("");
+    setSavingId(student.id);
+    try {
+      const { error } = await supabase
+        .from("attendance")
+        .delete()
+        .eq("enrollment_id", student.id)
+        .eq("attendance_date", selectedDate)
+        .eq("attendance_subject_key", teacherSubject.trim().toLowerCase());
+      if (error) throw error;
+      setAttendance((previous) => {
+        const next = { ...previous };
+        delete next[student.id];
+        return next;
+      });
+    } catch (error) {
+      setNotice(`Attendance could not be cleared: ${errorMessage(error)}`);
+    } finally {
+      setSavingId("");
+    }
   }
 
   async function updateTime(student, time) {
@@ -2412,6 +3508,7 @@ export default function App() {
         return {
           enrollment_id: student.id,
           attendance_date: selectedDate,
+          attendance_subject: teacherSubject,
           status,
           is_late: keepLate,
           arrival_time: keepLate && existing.time ? existing.time : null,
@@ -2419,8 +3516,13 @@ export default function App() {
       });
       const { data, error } = await supabase
         .from("attendance")
-        .upsert(rows, { onConflict: "enrollment_id,attendance_date" })
-        .select("id, enrollment_id, status, is_late, arrival_time");
+        .upsert(rows, {
+          onConflict:
+            "enrollment_id,attendance_date,attendance_subject_key",
+        })
+        .select(
+          "id, enrollment_id, status, is_late, arrival_time, attendance_subject, attendance_subject_key, marked_by, marker_name, marker_email, marker_subject",
+        );
       if (error) throw error;
       if (!data || data.length !== selectedStudents.length) {
         throw new Error("Supabase did not return all updated attendance records.");
@@ -2458,6 +3560,10 @@ export default function App() {
         "Attendance",
         "Late",
         "Arrival time",
+        "Attendance subject",
+        "Marked by",
+        "Marker email",
+        "Marker subject",
       ],
       ...visibleStudents.map((student) => {
         const record = attendance[student.id];
@@ -2470,6 +3576,10 @@ export default function App() {
           record?.status ?? "Not marked",
           record?.isLate ? "Yes" : "No",
           record?.isLate ? formatTime(record.time) : "",
+          teacherSubject,
+          record?.markerName ?? "",
+          record?.markerEmail ?? "",
+          record?.markerSubject ?? "",
         ];
       }),
     ];
@@ -2578,6 +3688,7 @@ export default function App() {
   }
 
   const isToday = selectedDate === localDateKey();
+  const legacyAttendanceCount = Object.keys(legacyAttendance).length;
   const markedPercent = students.length
     ? Math.round((counts.marked / students.length) * 100)
     : 0;
@@ -2687,7 +3798,12 @@ export default function App() {
 
       <main className="page-content">
         {activeTab === "profile" && (
-          <ProfilePage session={session} />
+          <ProfilePage
+            session={session}
+            onProfileUpdated={() =>
+              setAccessRefresh((current) => current + 1)
+            }
+          />
         )}
         {accountStatus === "admin" && activeTab === "admin" && (
           <AdminWorkspace />
@@ -2702,6 +3818,9 @@ export default function App() {
             <h1 id="page-title">Attendance register</h1>
             <p className="page-subtitle">
               Your students, their courses, and today&apos;s class times.
+            </p>
+            <p className="attendance-subject-label">
+              Attendance subject: <strong>{teacherSubject}</strong>
             </p>
           </div>
         </section>
@@ -2752,6 +3871,14 @@ export default function App() {
               >
                 Retry
               </button>
+            )}
+            {!dataError && legacyAttendanceCount > 0 && (
+              <p className="legacy-attendance-banner" role="status">
+                {legacyAttendanceCount} earlier mark
+                {legacyAttendanceCount === 1 ? "" : "s"} for this date have no
+                recorded subject. They are preserved for review but are not counted
+                in {teacherSubject}&apos;s register.
+              </p>
             )}
           </p>
         )}
@@ -2942,11 +4069,13 @@ export default function App() {
                       Late / arrival time
                     </span>
                   </th>
+                  <th scope="col">Marked by</th>
                 </tr>
               </thead>
               <tbody>
                 {visibleStudents.map((student) => {
                   const record = attendance[student.id];
+                  const legacyRecord = legacyAttendance[student.id];
                   const late = record?.status === "present" && record.isLate;
                   const isSaving = savingId === student.id;
                   return (
@@ -3035,6 +4164,20 @@ export default function App() {
                             Absent
                           </button>
                         </div>
+                        {record && (
+                          <span className="attendance-clear-hint">
+                            Tap the selected status again to clear it.
+                          </span>
+                        )}
+                        {legacyRecord && !record && (
+                          <span className="legacy-attendance-note">
+                            Earlier mark without a known subject:{" "}
+                            {legacyRecord.status === "present"
+                              ? "Present"
+                              : "Absent"}
+                            . Mark this subject separately.
+                          </span>
+                        )}
                       </td>
                       <td className="arrival-column-cell">
                         <span className="mobile-cell-label">
@@ -3086,6 +4229,37 @@ export default function App() {
                           <span className="no-late-status">—</span>
                         )}
                       </td>
+                      <td className="marker-cell">
+                        <span className="mobile-cell-label">Marked by</span>
+                        {record?.markerName ? (
+                          <div className="attendance-marker-summary">
+                            <strong>{record.markerName}</strong>
+                            <span>{record.markerEmail}</span>
+                            <span>{record.markerSubject}</span>
+                          </div>
+                        ) : record ? (
+                          <span className="marker-not-recorded">
+                            Not captured for this older record
+                          </span>
+                        ) : (
+                          <span className="marker-not-recorded">Not marked</span>
+                        )}
+                        {canViewHistory && (
+                          <button
+                            className="marker-history-button"
+                            type="button"
+                            onClick={() =>
+                              setHistorySelection({
+                                enrollmentId: student.id,
+                                studentName: student.name,
+                                attendanceDate: selectedDate,
+                              })
+                            }
+                          >
+                            History
+                          </button>
+                        )}
+                      </td>
                     </tr>
                   );
                 })}
@@ -3121,8 +4295,9 @@ export default function App() {
           </div>
         </section>
         <p className="page-footnote">
-          Your records are private to your teacher account. Mark a student late
-          when needed; entering their arrival time is optional.
+          Approved, active teachers in your department share these records.
+          Every attendance change keeps the teacher&apos;s name, email, and subject
+          for later review.
         </p>
         </div>
       </main>
@@ -3131,6 +4306,12 @@ export default function App() {
           courses={courses}
           onClose={() => setShowDialog(false)}
           onAdd={addStudent}
+        />
+      )}
+      {historySelection && (
+        <AttendanceHistoryDialog
+          selection={historySelection}
+          onClose={() => setHistorySelection(null)}
         />
       )}
     </div>

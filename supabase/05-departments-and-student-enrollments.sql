@@ -231,6 +231,10 @@ alter table public.attendance
   drop constraint if exists attendance_student_date_key;
 drop index if exists public.attendance_teacher_date_idx;
 
+alter table public.attendance
+  add column marked_by uuid references auth.users (id) on delete set null;
+update public.attendance
+set marked_by = teacher_id;
 alter table public.attendance rename column student_id to enrollment_id;
 alter table public.attendance drop column teacher_id;
 alter table public.attendance
@@ -278,7 +282,7 @@ create policy "Admins read all students"
 
 drop policy if exists "Teachers read their enrolled students"
   on public.students;
-create policy "Teachers read their enrolled students"
+create policy "Approved teachers read department students"
   on public.students
   for select
   to authenticated
@@ -287,9 +291,8 @@ create policy "Teachers read their enrolled students"
       select 1
       from public.student_enrollments as enrollments
       join public.teacher_signup_requests as teachers
-        on teachers.user_id = enrollments.teacher_id
+        on teachers.user_id = (select auth.uid())
       where enrollments.student_id = students.id
-        and enrollments.teacher_id = (select auth.uid())
         and enrollments.is_active
         and teachers.status = 'approved'
         and teachers.is_active
@@ -317,13 +320,12 @@ create policy "Admins read all student enrollments"
 
 drop policy if exists "Teachers read their active enrollments"
   on public.student_enrollments;
-create policy "Teachers read their active enrollments"
+create policy "Approved teachers read department enrollments"
   on public.student_enrollments
   for select
   to authenticated
   using (
-    teacher_id = (select auth.uid())
-    and is_active
+    is_active
     and exists (
       select 1
       from public.teacher_signup_requests as teachers
@@ -353,18 +355,53 @@ create policy "Admins read all attendance"
 
 drop policy if exists "Approved teachers manage their enrollment attendance"
   on public.attendance;
-create policy "Approved teachers manage their enrollment attendance"
+create policy "Approved department teachers read attendance"
   on public.attendance
-  for all
+  for select
   to authenticated
   using (
     exists (
       select 1
       from public.student_enrollments as enrollments
       join public.teacher_signup_requests as teachers
-        on teachers.user_id = enrollments.teacher_id
+        on teachers.user_id = (select auth.uid())
       where enrollments.id = attendance.enrollment_id
-        and enrollments.teacher_id = (select auth.uid())
+        and enrollments.is_active
+        and teachers.status = 'approved'
+        and teachers.is_active
+        and teachers.department_id = enrollments.department_id
+    )
+  );
+
+create policy "Approved department teachers insert attendance"
+  on public.attendance
+  for insert
+  to authenticated
+  with check (
+    exists (
+      select 1
+      from public.student_enrollments as enrollments
+      join public.teacher_signup_requests as teachers
+        on teachers.user_id = (select auth.uid())
+      where enrollments.id = attendance.enrollment_id
+        and enrollments.is_active
+        and teachers.status = 'approved'
+        and teachers.is_active
+        and teachers.department_id = enrollments.department_id
+    )
+  );
+
+create policy "Approved department teachers update attendance"
+  on public.attendance
+  for update
+  to authenticated
+  using (
+    exists (
+      select 1
+      from public.student_enrollments as enrollments
+      join public.teacher_signup_requests as teachers
+        on teachers.user_id = (select auth.uid())
+      where enrollments.id = attendance.enrollment_id
         and enrollments.is_active
         and teachers.status = 'approved'
         and teachers.is_active
@@ -376,9 +413,8 @@ create policy "Approved teachers manage their enrollment attendance"
       select 1
       from public.student_enrollments as enrollments
       join public.teacher_signup_requests as teachers
-        on teachers.user_id = enrollments.teacher_id
+        on teachers.user_id = (select auth.uid())
       where enrollments.id = attendance.enrollment_id
-        and enrollments.teacher_id = (select auth.uid())
         and enrollments.is_active
         and teachers.status = 'approved'
         and teachers.is_active

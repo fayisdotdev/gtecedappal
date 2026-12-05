@@ -28,17 +28,29 @@ the local development server.
 
 1. If this Supabase project is not set up yet, run `01-attendance-tables.sql`,
    `02-teacher-only-row-security.sql`, and `03-optional-late-arrival.sql` once,
-   in that order. Then run `04-teacher-signup-approval.sql`, followed by
-   `05-departments-and-student-enrollments.sql`. If the first four migrations
-   were already applied, run only migration 05. Run each migration once.
+   in that order. Then run `04-teacher-signup-approval.sql`,
+   `05-departments-and-student-enrollments.sql`,
+   `08-teacher-lifecycle-management.sql`, and
+   `09-department-shared-teacher-access.sql`, then
+   `10-attendance-teacher-audit.sql` and
+   `11-admin-record-deletion.sql` and
+   `12-subject-wise-attendance.sql` and
+   `13-department-head-history-access.sql`, in that order. If migration 05 was
+   already successfully applied, do not rerun it; run any missing migrations
+   08 and 09, then run any missing migrations 10 through 13 in order. Run each
+   migration once.
    Existing Auth users are retained as approved teachers, and existing student
    records are converted into enrollments in their teacher's department.
 2. In **Authentication → Sign In / Providers → Email**, allow signups and turn
    off email confirmation to match this app's signup flow. With confirmation
    disabled, admin approval is the access gate; signup email ownership is not
    verified.
+   If migration 05 was applied before the department signup policy fix, also
+   run `07-department-signup-read-policy.sql` to allow public signup to list
+   active departments.
 3. Create a separate admin user in **Authentication → Users** after running
-   both migrations. Do not use a teacher signup to create an admin.
+   the required database migrations. Do not use a teacher signup to create an
+   admin.
 4. In the SQL Editor, replace the example email below with the admin user's
    email and run the statement:
 
@@ -51,9 +63,17 @@ the local development server.
    ```
 
 5. Sign in with that admin account and open **Admin workspace** from the account
-   menu. It includes signup approvals, teacher account and access management,
-   department setup, and student/enrollment management. Teachers must select an
-   active department when requesting access.
+   menu. **Signup requests** is where pending teachers are approved or declined.
+   Under **Teachers**, use the Approved, Active, Deactivated, and Declined
+   filters to manage accounts. A declined teacher can be approved and activated
+   there without submitting another request. Under **Departments**, assign up
+   to two active, approved teachers in each department as HODs; HOD access is
+   removed automatically if their department or teacher access changes.
+   Student/enrollment management and attendance history are also available to
+   admins. Active approved teachers can see students and manage attendance for
+   all active enrollments in their department, but not in other departments.
+   Teachers must select an active department when requesting access. Pending
+   requests can be moved to another active department before approval.
 6. Existing students receive separate global identities with blank school-wide
    IDs. An admin should enter the verified school-wide ID for each record.
    Matching IDs combine records; names alone are never used to merge students.
@@ -65,3 +85,28 @@ the local development server.
    department. Assign those teachers to an active department, then move their
    enrollments to match so they can manage the records again. For a new project,
    add active departments before inviting teachers.
+7. Teachers must fill in their name and subject under **Profile** before they
+   can mark or change attendance. Tapping the currently selected Present or
+   Absent button again clears that day's mark. Latest marker details remain
+   visible to department teachers. Only main admins and assigned HODs can open
+   full attendance history: admins can browse it in **Attendance history**;
+   HODs can use **History** beside a student. History includes each mark,
+   update, and clear action, with the teacher's name, email, and subject.
+   Regular teachers cannot read audit history. Older records from before
+   migration 10 may not have a recoverable marker; if migration 05 was already
+   applied before the marker preservation change, the old `teacher_id` may
+   already have been dropped.
+8. Under **Students**, an admin can remove one department enrollment while
+   keeping the student's other enrollments, or permanently delete the student
+   and all enrollments. Both actions remove current attendance rows; attendance
+   audit snapshots are retained. Under **Departments**, deletion is enabled
+   only when no teacher requests/accounts or student enrollments reference that
+   department. Move teachers in **Teachers** (or pending requests in **Signup
+   requests**) and move or remove student enrollments first. Deactivation
+   remains available when records should be kept.
+9. Attendance is recorded separately for each teacher profile subject. Teachers
+   in the same department share the student list, while different subjects have
+   independent marks for the same student and date. Teachers with the same
+   subject share that subject's mark. Older marks without a recoverable subject
+   are preserved and identified as historical, but are not included in a
+   subject's totals.
