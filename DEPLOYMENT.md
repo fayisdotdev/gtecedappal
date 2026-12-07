@@ -24,7 +24,43 @@ this frontend. Keep row-level security enabled on the database tables.
 Vite uses the `/gtecedappal/` base path for production builds and `/` for
 the local development server.
 
-## Teacher signup and admin approval
+## Environment variables
+
+Create `.env` locally from `.env.example`:
+
+```bash
+VITE_SUPABASE_URL=https://your-project.supabase.co
+VITE_SUPABASE_ANON_KEY=your-supabase-publishable-or-anon-key
+```
+
+The publishable/anon key is public. Supabase RLS must remain enabled and the
+service-role key must not be added to Vite or GitHub Pages environment variables.
+Set Supabase Auth's Site URL to `https://fayisdotdev.github.io/gtecedappal/`
+and add that URL to Allowed Redirect URLs.
+
+## Database migration order
+
+Before `supabase/schema.sql`, back up the live database and review/apply the
+project's existing migrations 01-13. Run the upgrade once in a staging project
+and validate every role, policy, and RPC before production.
+
+The upgrade is not Edge-Function based. Authorization is implemented with RLS,
+PostgreSQL functions/RPCs, and an `AFTER INSERT ON auth.users` profile trigger.
+No database action should require a service-role key from the browser.
+
+## Current institutional app migration
+
+For the current institutional app, use the steps in the README and apply
+`supabase/14-institutional-rbac-and-co-teaching.sql` after `schema.sql`. If
+`schema.sql` has already been applied, do not rerun it: migration 14 is the
+forward-only upgrade for the management matrix and batch teacher assignments.
+Back up first and rehearse against staging.
+
+The rest of this section describes the legacy teacher-signup application. It is
+reference material only; do not follow it for current institutional-account
+setup or rerun those SQL migrations on an upgraded database.
+
+## Legacy teacher signup and admin approval (reference only)
 
 1. If this Supabase project is not set up yet, run `01-attendance-tables.sql`,
    `02-teacher-only-row-security.sql`, and `03-optional-late-arrival.sql` once,

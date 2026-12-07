@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Attendance & Control — Demo</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#f6f7f9;--card:#fff;--tx:#14181f;--mut:#667085;--bd:#e3e6eb;--pri:#4f46e5;--ok:#16a34a;--bad:#dc2626;--soft:#eef0ff}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0f1218;--card:#181c25;--tx:#e8ebf1;--mut:#98a2b3;--bd:#2a303c;--pri:#818cf8;--soft:#222645}}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+.wrap{max-width:980px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+h1{font-size:20px;margin:0}h2{font-size:15px;margin:0 0 10px}
+button,select,input{font:inherit;color:var(--tx);background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:7px 10px}
+button{cursor:pointer}button.p{background:var(--pri);border-color:var(--pri);color:#fff}
+button:disabled{opacity:.4;cursor:not-allowed}button.d{color:var(--bad)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tabs{display:flex;gap:6px;overflow-x:auto;margin:12px 0}.tabs button{white-space:nowrap}.tabs .on{background:var(--pri);color:#fff;border-color:var(--pri)}
+.sc{overflow-x:auto}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--bd);white-space:nowrap}th{color:var(--mut);font-weight:600;font-size:12px}
+.b{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--soft);color:var(--pri);font-size:12px;font-weight:600}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}.stat{font-size:24px;font-weight:700}.mut{color:var(--mut)}
+.ok{color:var(--ok);font-weight:700}.no{color:var(--bad)}
+.pa{width:38px;font-weight:700}.pa.P{background:var(--ok);color:#fff;border-color:var(--ok)}.pa.A{background:var(--bad);color:#fff;border-color:var(--bad)}
+#toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:#111;color:#fff;padding:9px 14px;border-radius:9px;display:none;max-width:90%;z-index:9}
+</style></head><body>
+<div class="wrap" id="app"></div><div id="toast"></div>
+<script>
+const R=['student','teacher','hod','admin','manager','ceo','developer'];
+const L={student:'Student',teacher:'Teacher',hod:'HOD',admin:'Admin',manager:'Manager',ceo:'CEO',developer:'Developer'};
+// MANAGE[target] = roles allowed to add/view/edit/delete that target (mirrors the RLS rules)
+const MANAGE={student:['teacher','hod','admin','manager','ceo','developer'],teacher:['hod','admin','manager','ceo','developer'],hod:['admin','manager','ceo','developer'],admin:['manager','ceo','developer'],manager:['ceo','developer'],ceo:['developer'],developer:[]};
+let id=100;const nid=()=>'x'+(id++);
+const db={
+depts:[{id:'d1',name:'Computer Science'},{id:'d2',name:'Physics'}],
+subjects:[{id:'s1',name:'Data Structures',dept:'d1'},{id:'s2',name:'Algorithms',dept:'d1'},{id:'s3',name:'Mechanics',dept:'d2'}],
+users:[
+{id:'u1',name:'Dev Admin',email:'userdeveloper@gmail.com',role:'developer'},
+{id:'u2',name:'Cara CEO',email:'userceo@gmail.com',role:'ceo'},
+{id:'u3',name:'Max Manager',email:'usermanager@gmail.com',role:'manager'},
+{id:'u4',name:'Ann Admin',email:'useradmin@gmail.com',role:'admin'},
+{id:'u5',name:'Hari HOD (CS)',email:'userhod@gmail.com',role:'hod',dept:'d1'},
+{id:'u6',name:'Tina Teacher',email:'userteacher@gmail.com',role:'teacher',dept:'d1'},
+{id:'u7',name:'Tom Teacher',email:'userteacher2@gmail.com',role:'teacher',dept:'d1'},
+{id:'u8',name:'Pia Physics HOD',email:'userhod2@gmail.com',role:'hod',dept:'d2'},
+...['Asha','Ben','Chitra','Dev','Esha','Farid'].map((n,i)=>({id:'st'+i,name:n,email:'userstudent'+(i+1)+'@gmail.com',role:'student',dept:'d1'})),
+{id:'st9',name:'Gita',email:'userstudent7@gmail.com',role:'student',dept:'d2'}],
+batches:[{id:'b1',name:'Batch A',subject:'s1',teacher:'u6'},{id:'b2',name:'Batch B',subject:'s1',teacher:'u7'},{id:'b3',name:'Batch A',subject:'s2',teacher:'u6'}],
+enr:[['st0','b1'],['st1','b1'],['st2','b1'],['st3','b2'],['st4','b2'],['st5','b2'],['st0','b3'],['st3','b3']],
+sessions:[{id:'ss1',batch:'b1',date:'2026-12-01',start:'09:00',end:'11:00',mins:120,mode:'Lecture',marks:{st0:'P',st1:'A',st2:'P'}}]};
+let me=null,tab='dash',editing=null,openSess=null,ui={};
+const $=i=>db.users.find(u=>u.id===i),esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const dn=i=>(db.depts.find(d=>d.id===i)||{name:'—'}).name;
+const sub=i=>db.subjects.find(s=>s.id===i),bat=i=>db.batches.find(b=>b.id===i);
+const bl=b=>sub(b.subject).name+' · '+b.name;
+const can=(t)=>MANAGE[t].includes(me.role);
+const hodPlus=()=>R.indexOf(me.role)>=2;
+const toast=m=>{const t=document.getElementById('toast');t.textContent=m;t.style.display='block';clearTimeout(toast.h);toast.h=setTimeout(()=>t.style.display='none',2600)};
+const scopeDept=()=>['hod','teacher'].includes(me.role)?me.dept:null;
+const visBatches=()=>db.batches.filter(b=>me.role==='teacher'?b.teacher===me.id:scopeDept()?sub(b.subject).dept===scopeDept():true);
+const visUsers=()=>db.users.filter(u=>{
+ if(u.id===me.id)return true;
+ if(!can(u.role)&&u.role!=='student')return false; // can only see people you manage
+ if(u.role==='student'&&!can('student'))return false;
+ const d=scopeDept();return d?u.dept===d:true});
+function login(email,pw){const u=db.users.find(x=>x.email===email.trim().toLowerCase());
+ if(!u||pw!=='demo123'){toast('Wrong email or password (demo password: demo123)');return}
+ me=u;tab='dash';render()}
+function render(){document.getElementById('app').innerHTML=me?shell():loginView();bind()}
+function loginView(){return `<div class="card" style="max-width:480px;margin:30px auto"><h1>Attendance &amp; Control</h1>
+<p class="mut">Interactive demo — data lives in memory, refresh resets it. Pick an account to sign in as:</p>
+<div class="row" style="flex-direction:column;align-items:stretch">${db.users.filter(u=>u.role!=='student'||u.id==='st0').map(u=>`<button data-login="${u.email}" style="text-align:left"><b>${L[u.role]}</b> <span class="mut">${u.email}</span></button>`).join('')}</div>
+<hr style="border:0;border-top:1px solid var(--bd);margin:14px 0"><div class="row"><input id="em" placeholder="email" style="flex:1"><input id="pw" type="password" placeholder="demo123" style="width:100px"><button class="p" id="go">Sign in</button></div></div>`}
+function shell(){const tabs=[['dash','Dashboard'],['people','People'],['acad','Academics'],['att','Attendance'],['mat','Access matrix']];
+ return `<div class="row" style="justify-content:space-between"><div><h1>Attendance &amp; Control</h1><span class="mut">${esc(me.name)} <span class="b">${L[me.role]}</span> ${me.dept?'· '+dn(me.dept):''}</span></div><button id="out">Sign out</button></div>
+<div class="tabs">${tabs.map(t=>`<button data-tab="${t[0]}" class="${tab===t[0]?'on':''}">${t[1]}</button>`).join('')}</div>${({dash,people,acad,att,mat})[tab]()}`}
+function dash(){const bs=visBatches(),ids=bs.map(b=>b.id);
+ const ss=db.sessions.filter(s=>ids.includes(s.batch));
+ return `<div class="g"><div class="card"><div class="mut">People you can see</div><div class="stat">${visUsers().length}</div></div><div class="card"><div class="mut">Batches</div><div class="stat">${bs.length}</div></div><div class="card"><div class="mut">Sessions</div><div class="stat">${ss.length}</div></div></div>
+<div class="card"><h2>What can ${L[me.role]} do?</h2><table><tr><th>Manage role</th><th>Allowed</th></tr>${R.slice(0,-1).map(r=>`<tr><td>${L[r]}</td><td class="${can(r)?'ok':'no'}">${can(r)?'✓ add / view / edit / remove':'✕ no access'}</td></tr>`).join('')}</table>
+<p class="mut">${me.role==='teacher'?'Teachers only see their own batches and students.':me.role==='hod'?'HODs are scoped to their own department.':'This role has organisation-wide scope.'} In the real app the same rules are enforced by Supabase RLS, not just the UI.</p></div>`}
+function people(){const us=visUsers();const addable=R.filter(r=>r!=='developer'&&can(r));
+ const dsel=(v,idn)=>`<select id="${idn}">${db.depts.map(d=>`<option value="${d.id}" ${d.id===v?'selected':''}>${d.name}</option>`).join('')}</select>`;
+ return `<div class="card"><h2>Add person</h2>${addable.length?`<div class="row"><input id="nn" placeholder="Full name"><input id="ne" placeholder="email"><select id="nr">${addable.map(r=>`<option value="${r}">${L[r]}</option>`).join('')}</select>${scopeDept()?`<span class="mut">${dn(me.dept)}</span>`:dsel('d1','nd')}<button class="p" id="add">Add</button></div>`:'<span class="mut">Your role cannot add anyone.</span>'}</div>
+<div class="card sc"><h2>People (${us.length})</h2><table><tr><th>Name</th><th>Email</th><th>Role</th><th>Dept</th><th></th></tr>${us.map(u=>{const m=u.id!==me.id&&can(u.role);
+ if(editing===u.id)return `<tr><td><input id="en" value="${esc(u.name)}"></td><td>${esc(u.email)}</td><td><span class="b">${L[u.role]}</span></td><td>${u.dept&&!scopeDept()?dsel(u.dept,'ed'):dn(u.dept)}</td><td><button class="p" data-save="${u.id}">Save</button> <button id="cx">Cancel</button></td></tr>`;
+ return `<tr><td>${esc(u.name)}</td><td>${esc(u.email)}</td><td><span class="b">${L[u.role]}</span></td><td>${dn(u.dept)}</td><td>${m?`<button data-edit="${u.id}">Edit</button> <button class="d" data-del="${u.id}">Remove</button>`:'<span class="mut">'+(u.id===me.id?'you':'read-only')+'</span>'}</td></tr>`}).join('')}</table></div>`}
+function acad(){const bs=visBatches(),stu=db.users.filter(u=>u.role==='student'),eb=ui.eb&&bat(ui.eb)?ui.eb:(bs[0]||{}).id;
+ const subs=db.subjects.filter(s=>!scopeDept()||s.dept===scopeDept()),ts=db.users.filter(u=>u.role==='teacher'&&(!scopeDept()||u.dept===scopeDept()));
+ return `<div class="card sc"><h2>Batches — parallel teachers per subject</h2><table><tr><th>Subject</th><th>Batch</th><th>Teacher</th><th>Students</th></tr>${bs.map(b=>`<tr><td>${sub(b.subject).name}</td><td>${b.name}</td><td>${hodPlus()?`<select data-bt="${b.id}">${ts.map(t=>`<option value="${t.id}" ${t.id===b.teacher?'selected':''}>${t.name}</option>`).join('')}</select>`:esc($(b.teacher).name)}</td><td>${db.enr.filter(e=>e[1]===b.id).length}</td></tr>`).join('')||'<tr><td colspan=4 class="mut">No batches</td></tr>'}</table>
+${hodPlus()?`<div class="row" style="margin-top:10px"><select id="bs">${subs.map(s=>`<option value="${s.id}">${s.name}</option>`).join('')}</select><input id="bn" placeholder="Batch name e.g. Batch C"><select id="bteach">${ts.map(t=>`<option value="${t.id}">${t.name}</option>`).join('')}</select><button class="p" id="addb">Add batch</button></div>`:'<p class="mut">Only HOD and above can create batches.</p>'}</div>
+<div class="card"><h2>Enroll students (one student → many batches)</h2>${bs.length?`<select id="eb">${bs.map(b=>`<option value="${b.id}" ${b.id===eb?'selected':''}>${bl(b)}</option>`).join('')}</select><div class="row" style="margin-top:10px">${stu.filter(s=>!scopeDept()||s.dept===scopeDept()).map(s=>{const on=db.enr.some(e=>e[0]===s.id&&e[1]===eb);return `<label style="border:1px solid var(--bd);padding:6px 10px;border-radius:8px"><input type="checkbox" data-en="${s.id}" ${on?'checked':''} ${can('student')?'':'disabled'}> ${esc(s.name)}</label>`}).join('')}</div>`:'<span class="mut">No batches.</span>'}</div>`}
+function att(){const bs=visBatches();
+ const pct=(b,s)=>{const ss=db.sessions.filter(x=>x.batch===b.id);const m=ss.filter(x=>x.marks[s]);return m.length?Math.round(100*m.filter(x=>x.marks[s]==='P').length/m.length)+'%':'—'};
+ const sess=db.sessions.filter(s=>bs.some(b=>b.id===s.batch));
+ return `<div class="card"><h2>New attendance session</h2><div class="row"><select id="sb">${bs.map(b=>`<option value="${b.id}">${bl(b)}</option>`).join('')}</select><input type="date" id="sd" value="2026-12-07"><input type="time" id="st" value="09:00"><input type="time" id="se" value="10:30"><select id="sm"><option>Lecture</option><option>Lab</option><option>Exam</option><option>Workshop</option></select><button class="p" id="mk">Create</button></div>
+<div class="row" style="margin-top:8px"><span class="mut">Quick length:</span><button data-dur="90">1h 30m</button><button data-dur="180">3h</button><button data-dur="480">Full day</button></div><p class="mut">Minimum 90 minutes (enforced in the form here, and by a CHECK constraint in the real DB).</p></div>
+<div class="card sc"><h2>Sessions</h2><table><tr><th>Date</th><th>Batch</th><th>Time</th><th>Length</th><th>Mode</th><th>Present</th><th></th></tr>${sess.map(s=>`<tr><td>${s.date}</td><td>${bl(bat(s.batch))}</td><td>${s.start}–${s.end}</td><td>${Math.floor(s.mins/60)}h ${s.mins%60}m</td><td>${s.mode}</td><td>${Object.values(s.marks).filter(v=>v==='P').length}/${db.enr.filter(e=>e[1]===s.batch).length}</td><td><button data-os="${s.id}">${openSess===s.id?'Close':'Roster'}</button></td></tr>`).join('')||'<tr><td colspan=7 class="mut">None yet</td></tr>'}</table></div>
+${openSess&&db.sessions.find(s=>s.id===openSess)?roster():''}
+<div class="card sc"><h2>Per-batch attendance % (each enrollment reported separately)</h2>${bs.map(b=>{const st=db.enr.filter(e=>e[1]===b.id).map(e=>$(e[0]));return `<b>${bl(b)}</b><table><tr>${st.map(s=>`<th>${esc(s.name)}</th>`).join('')}</tr><tr>${st.map(s=>`<td>${pct(b,s.id)}</td>`).join('')}</tr></table>`}).join('<br>')}</div>`}
+function roster(){const s=db.sessions.find(x=>x.id===openSess);const st=db.enr.filter(e=>e[1]===s.batch).map(e=>$(e[0]));
+ return `<div class="card"><div class="row" style="justify-content:space-between"><h2>Roster — ${bl(bat(s.batch))} · ${s.date}</h2><button id="allp">Mark all present</button></div>${st.map(x=>`<div class="row" style="padding:5px 0;border-bottom:1px solid var(--bd)"><span style="flex:1">${esc(x.name)}</span><button class="pa ${s.marks[x.id]==='P'?'P':''}" data-m="${x.id}|P">P</button><button class="pa ${s.marks[x.id]==='A'?'A':''}" data-m="${x.id}|A">A</button></div>`).join('')||'<span class="mut">No students enrolled.</span>'}</div>`}
+function mat(){return `<div class="card sc"><h2>Who can manage whom</h2><p class="mut">Rows are the managed role; columns are the person doing the managing. Your role is highlighted.</p><table><tr><th>Target ↓ / Actor →</th>${R.map(r=>`<th style="${r===me.role?'color:var(--pri)':''}">${L[r]}</th>`).join('')}</tr>${R.slice(0,-1).map(t=>`<tr><td><b>${L[t]}</b></td>${R.map(a=>`<td class="${MANAGE[t].includes(a)?'ok':'mut'}" style="${a===me.role?'background:var(--soft)':''}">${MANAGE[t].includes(a)?'✓':'·'}</td>`).join('')}</tr>`).join('')}</table>
+<p class="mut">Try it: sign in as Teacher and open People — you can only manage students. Sign in as CEO — you manage HOD, Admin and Manager, and the Developer.</p></div>`}
+function bind(){const q=(s,f)=>document.querySelectorAll(s).forEach(f),g=i=>document.getElementById(i);
+ q('[data-login]',b=>b.onclick=()=>login(b.dataset.login,'demo123'));
+ if(g('go'))g('go').onclick=()=>login(g('em').value,g('pw').value);
+ if(g('out'))g('out').onclick=()=>{me=null;render()};
+ q('[data-tab]',b=>b.onclick=()=>{tab=b.dataset.tab;editing=null;render()});
+ if(g('add'))g('add').onclick=()=>{const r=g('nr').value,n=g('nn').value.trim(),e=g('ne').value.trim().toLowerCase();
+  if(!can(r))return toast('Not permitted');if(!n||!e)return toast('Name and email required');
+  if(db.users.some(u=>u.email===e))return toast('Email already exists');
+  db.users.push({id:nid(),name:n,email:e,role:r,dept:r==='manager'||r==='ceo'||r==='admin'?undefined:(scopeDept()||g('nd').value)});toast(L[r]+' added — sign in with '+e+' / demo123');render()};
+ q('[data-edit]',b=>b.onclick=()=>{editing=b.dataset.edit;render()});if(g('cx'))g('cx').onclick=()=>{editing=null;render()};
+ q('[data-save]',b=>b.onclick=()=>{const u=$(b.dataset.save);if(!can(u.role))return toast('Not permitted');u.name=g('en').value.trim()||u.name;if(g('ed'))u.dept=g('ed').value;editing=null;render()});
+ q('[data-del]',b=>b.onclick=()=>{const u=$(b.dataset.del);if(!can(u.role))return toast('Not permitted');db.users=db.users.filter(x=>x!==u);db.enr=db.enr.filter(e=>e[0]!==u.id);render()});
+ q('[data-bt]',s=>s.onchange=()=>{bat(s.dataset.bt).teacher=s.value;toast('Teacher reassigned');render()});
+ if(g('addb'))g('addb').onclick=()=>{if(!g('bn').value.trim()||!g('bs').value||!g('bteach').value)return toast('Fill all fields');db.batches.push({id:nid(),name:g('bn').value.trim(),subject:g('bs').value,teacher:g('bteach').value});toast('Batch created — same subject, parallel teacher');render()};
+ if(g('eb'))g('eb').onchange=()=>{ui.eb=g('eb').value;render()};
+ q('[data-en]',c=>c.onchange=()=>{const b=g('eb').value,s=c.dataset.en;db.enr=db.enr.filter(e=>!(e[0]===s&&e[1]===b));if(c.checked)db.enr.push([s,b]);render()});
+ q('[data-dur]',b=>b.onclick=()=>{const[h,m]=g('st').value.split(':').map(Number),t=h*60+m+Number(b.dataset.dur);if(t>=1440)return toast('Pick an earlier start time');g('se').value=String(Math.floor(t/60)).padStart(2,'0')+':'+String(t%60).padStart(2,'0')});
+ if(g('mk'))g('mk').onclick=()=>{const a=g('st').value,e=g('se').value;if(!g('sb').value)return toast('No batch');if(!a||!e)return toast('Set start and end');
+  const mins=(+e.slice(0,2)*60+ +e.slice(3))-(+a.slice(0,2)*60+ +a.slice(3));
+  if(mins<90)return toast('Session must be at least 90 minutes (now '+mins+')');
+  const s={id:nid(),batch:g('sb').value,date:g('sd').value,start:a,end:e,mins,mode:g('sm').value,marks:{}};db.sessions.unshift(s);openSess=s.id;render()};
+ q('[data-os]',b=>b.onclick=()=>{openSess=openSess===b.dataset.os?null:b.dataset.os;render()});
+ q('[data-m]',b=>b.onclick=()=>{const[u,v]=b.dataset.m.split('|'),s=db.sessions.find(x=>x.id===openSess);s.marks[u]=v;render()});
+ if(g('allp'))g('allp').onclick=()=>{const s=db.sessions.find(x=>x.id===openSess);db.enr.filter(e=>e[1]===s.batch).forEach(e=>s.marks[e[0]]='P');render()}}
+render();
+</script></body></html>
